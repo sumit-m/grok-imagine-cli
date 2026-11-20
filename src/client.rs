@@ -1,6 +1,7 @@
 //! The authenticated xAI client, translated from grokcli's `client.py`: every
-//! call carries a (proactively refreshed) bearer, and a 401 forces one refresh
-//! and a retry.
+//! call carries a (proactively refreshed) bearer, and a rejected bearer (401, or
+//! api.x.ai's 400 "Incorrect API key") forces one
+//! refresh and a retry.
 
 use std::path::{Path, PathBuf};
 
@@ -61,7 +62,7 @@ impl<'a> GrokClient<'a> {
             Ok(all)
         };
         match call(&merged(false)?) {
-            Err(error) if error.is_auth() && error.status_code == Some(401) => call(&merged(true)?),
+            Err(error) if error.code.as_deref() == Some("unauthorized") => call(&merged(true)?),
             other => other,
         }
     }

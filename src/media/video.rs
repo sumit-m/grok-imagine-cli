@@ -26,7 +26,7 @@ const FAILED: [&str; 5] = ["failed", "error", "expired", "cancelled", "canceled"
 pub struct VideoRequest {
     pub prompt: String,
     pub model: String,
-    pub aspect_ratio: String,
+    pub aspect_ratio: Option<String>,
     pub resolution: String,
     pub duration: u32,
     pub image: Option<String>,
@@ -80,9 +80,11 @@ pub fn generation_payload(request: &VideoRequest) -> Result<Value> {
         "model": request.model,
         "prompt": request.prompt,
         "duration": request.duration,
-        "aspect_ratio": request.aspect_ratio,
         "resolution": request.resolution,
     });
+    if let Some(aspect) = &request.aspect_ratio {
+        payload["aspect_ratio"] = aspect.as_str().into();
+    }
     if let Some(image) = &request.image {
         payload["image"] = json!({"url": files::image_to_data_uri(image)});
     }
@@ -269,15 +271,81 @@ pub fn edit_video(
     submit_and_wait(client, "/videos/edits", &payload, on_status)
 }
 
+/// The first visual track's size from an MP4's `tkhd` box.
+pub fn mp4_size(path: &std::path::Path) -> Option<(usize, usize)> {
+    mp4_dimensions(&std::fs::read(path).ok()?)
+}
+
+fn mp4_dimensions(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let size32 = u32::from_be_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
+        let kind = &bytes[at + 4..at + 8];
+        let (header, size) = match size32 {
+            1 => (
+                16,
+                u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?) as usize,
+            ),
+            0 => (8, bytes.len() - at),
+            n => (8, n),
+        };
+        let end = at
+            .checked_add(size)
+            .filter(|&e| e <= bytes.len() && size >= header)?;
+        let body = &bytes[at + header..end];
+        match kind {
+            b"moov" | b"trak" => {
+                if let Some(found) = mp4_dimensions(body) {
+                    return Some(found);
+                }
+            }
+            b"tkhd" if body.len() >= 8 => {
+                let tail = &body[body.len() - 8..];
+                let width = u32::from_be_bytes(tail[..4].try_into().ok()?) >> 16;
+                let height = u32::from_be_bytes(tail[4..].try_into().ok()?) >> 16;
+                if width > 0 && height > 0 {
+                    return Some((width as usize, height as usize));
+                }
+            }
+            _ => {}
+        }
+        at = end;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn mp4_size_comes_from_the_first_visual_track() {
+        let tkhd = |w: u32, h: u32| {
+            let mut body = vec![0u8; 76];
+            body.extend_from_slice(&(w << 16).to_be_bytes());
+            body.extend_from_slice(&(h << 16).to_be_bytes());
+            mp4_box(b"tkhd", &body)
+        };
+        let audio = mp4_box(b"trak", &tkhd(0, 0));
+        let video = mp4_box(b"trak", &tkhd(672, 448));
+        let mut file = mp4_box(b"ftyp", b"isom");
+        file.extend(mp4_box(b"moov", &[audio, video].concat()));
+        assert_eq!(mp4_dimensions(&file), Some((672, 448)));
+        assert_eq!(mp4_dimensions(b"not an mp4"), None);
+    }
 
     fn request() -> VideoRequest {
         VideoRequest {
             prompt: "a wave".into(),
             model: "grok-imagine-video-1.5".into(),
-            aspect_ratio: "16:9".into(),
+            aspect_ratio: Some("16:9".into()),
             resolution: "720p".into(),
             duration: 8,
             ..Default::default()

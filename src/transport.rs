@@ -79,6 +79,14 @@ pub fn extract_api_message(body: &[u8]) -> String {
     }
 }
 
+fn unauthorized(status: u16, message: &str) -> Error {
+    Error::auth(format!("Authentication failed (HTTP {status}): {message}"))
+        .code("unauthorized")
+        .status(Some(status))
+        .relogin()
+        .hint("Run `imagine login` to re-authenticate.")
+}
+
 pub fn map_status(status: u16, body: &[u8], retry_after: Option<&str>) -> Error {
     let extracted = extract_api_message(body);
     let message = if extracted.is_empty() {
@@ -89,11 +97,9 @@ pub fn map_status(status: u16, body: &[u8], retry_after: Option<&str>) -> Error 
     let lowered = message.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| lowered.contains(w));
     match status {
-        401 => Error::auth(format!("Authentication failed (HTTP 401): {message}"))
-            .code("unauthorized")
-            .status(Some(401))
-            .relogin()
-            .hint("Run `imagine login` to re-authenticate."),
+        // api.x.ai answers an unusable bearer with 400 "Incorrect API key provided".
+        401 => unauthorized(status, &message),
+        400 if has(&["incorrect api key"]) => unauthorized(status, &message),
         403 if has(&QUOTA_KEYWORDS) => {
             Error::quota(format!("Quota exceeded (HTTP 403): {message}"))
                 .status(Some(403))
@@ -244,6 +250,9 @@ impl HttpClient {
                 Err(ureq::Error::Status(status, response)) => {
                     let retry_after = response.header("retry-after").map(str::to_string);
                     let body = read_capped(response, MAX_ERROR_BYTES).unwrap_or_default();
+                    if self.verbose {
+                        eprintln!("< {status} ({} bytes)", body.len());
+                    }
                     if RETRYABLE_STATUS.contains(&status) && can_retry {
                         std::thread::sleep(backoff_delay(attempt, retry_after.as_deref()));
                         attempt += 1;
@@ -323,6 +332,17 @@ mod tests {
     #[test]
     fn statuses_map_like_grokcli() {
         assert!(map_status(401, b"", None).relogin_required);
+        let bad_key = map_status(
+            400,
+            br#"{"error":"Incorrect API key provided: in***ey."}"#,
+            None,
+        );
+        assert_eq!(bad_key.code.as_deref(), Some("unauthorized"));
+        assert_eq!(bad_key.exit_code, crate::errors::ExitCode::Auth);
+        assert_ne!(
+            map_status(400, b"bad aspect", None).code.as_deref(),
+            Some("unauthorized")
+        );
         assert_eq!(
             map_status(401, b"", None).message,
             "Authentication failed (HTTP 401): HTTP 401"

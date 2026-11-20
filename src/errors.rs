@@ -90,6 +90,8 @@ impl Error {
     }
     pub fn relogin(mut self) -> Self {
         self.relogin_required = true;
+        self.hint
+            .get_or_insert_with(|| "Run `imagine login` to sign in again.".into());
         self
     }
 

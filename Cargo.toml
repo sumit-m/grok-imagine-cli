@@ -1,6 +1,6 @@
 [package]
 name = "grok-imagine-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "imagine.exe: Grok Imagine images and video on a Grok subscription, with mage.exe's commands"
 license = "MIT"

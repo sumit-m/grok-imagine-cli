@@ -34,6 +34,11 @@ pub fn model_line(
     format!("model: {}", parts.join(", "))
 }
 
+pub fn saved_line(path: &Path) -> String {
+    let shown = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    format!("saved: {}", shown.display())
+}
+
 pub struct Record<'a> {
     pub history_id: Option<&'a str>,
     pub prompt: &'a str,

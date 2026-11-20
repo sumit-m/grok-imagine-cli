@@ -334,7 +334,7 @@ fn run_image(args: &[String], is_edit: bool) -> Result<i32> {
             if let Some(url) = &item.url {
                 lines.push(format!("url: {url}"));
             }
-            lines.push(format!("saved: {}", path.display()));
+            lines.push(output::saved_line(&path));
         }
     } else {
         lines.extend(
@@ -368,25 +368,34 @@ fn on_status(status: &mut Status) -> impl FnMut(&str, u64, Option<i64>) + '_ {
     }
 }
 
-fn save_video(
+/// Downloads the video when `--output` is given; returns the saved path.
+fn download_video(
     client: &GrokClient,
     parsed: &Parsed,
     result: &video::VideoResult,
-    record: Record,
+) -> Result<Option<PathBuf>> {
+    let Some(out) = parsed.value("--output").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    let target = files::target_path(&out, &format!("{}.mp4", result.request_id), "mp4", None);
+    client.download(&result.url, &target).map(Some)
+}
+
+/// mage's lines after the model line, writing the sidecar beside a saved video.
+fn video_lines(
+    result: &video::VideoResult,
+    saved: Option<&Path>,
+    record: &Record,
 ) -> Result<Vec<String>> {
     let mut lines = vec![
         format!("history_id: {}", result.request_id),
         format!("url: {}", result.url),
     ];
-    if let Some(out) = parsed.value("--output").map(PathBuf::from) {
-        let path = client.download(
-            &result.url,
-            &files::target_path(&out, &format!("{}.mp4", result.request_id), "mp4", None),
-        )?;
+    if let Some(path) = saved {
         let sidecar =
-            serde_json::to_string_pretty(&output::sidecar(&path, &record)).unwrap_or_default();
-        files::save_bytes(&files::sidecar_path(&path), sidecar.as_bytes())?;
-        lines.push(format!("saved: {}", path.display()));
+            serde_json::to_string_pretty(&output::sidecar(path, record)).unwrap_or_default();
+        files::save_bytes(&files::sidecar_path(path), sidecar.as_bytes())?;
+        lines.push(output::saved_line(path));
     }
     Ok(lines)
 }
@@ -431,17 +440,31 @@ fn run_video(args: &[String]) -> Result<i32> {
             .and_then(|d| d.trim().parse().ok())
             .unwrap_or(8),
     };
+    let first_frame = parsed.value("--src").map(str::to_string);
+    if first_frame.is_some() && parsed.value("--aspect").is_some() {
+        return Err(Error::usage("--aspect does not apply with --src.")
+            .hint("The video takes the first frame's shape; crop the image to change it."));
+    }
+    if !parsed.all("--voice").is_empty() && !resolved.model.takes("audio") {
+        return Err(
+            Error::usage(format!("{} does not take preset voices.", resolved.model.id))
+                .hint("Use a model with audio in its models.ini inputs, e.g. grok-imagine-video-1.5."),
+        );
+    }
     let request = video::VideoRequest {
         prompt: resolved.prompt.clone(),
         model: resolved.model.id.clone(),
-        aspect_ratio: resolved.aspect.clone().unwrap_or_else(|| "16:9".into()),
+        aspect_ratio: match first_frame {
+            Some(_) => None,
+            None => Some(resolved.aspect.clone().unwrap_or_else(|| "16:9".into())),
+        },
         resolution: resolved
             .resolution
             .clone()
             .unwrap_or_else(|| "720p".into())
             .to_ascii_lowercase(),
         duration,
-        image: parsed.value("--src").map(str::to_string),
+        image: first_frame,
         reference_images: parsed.all("--ref"),
         reference_audios: parsed.all("--voice"),
     };
@@ -464,28 +487,34 @@ fn run_video(args: &[String]) -> Result<i32> {
     if !request.reference_audios.is_empty() {
         extra.push(("voices", json!(request.reference_audios)));
     }
+    let saved = download_video(&client, &parsed, &result)?;
+    let size = saved.as_deref().and_then(video::mp4_size);
+    let aspect = request
+        .aspect_ratio
+        .as_deref()
+        .or_else(|| size.and_then(|(w, h)| resolved.model.nearest_aspect(w, h)));
     let record = Record {
         history_id: Some(&result.request_id),
         prompt: &request.prompt,
         model_id: &request.model,
-        aspect_ratio: Some(&request.aspect_ratio),
+        aspect_ratio: aspect,
         resolution: Some(&request.resolution),
-        size: None,
+        size,
         kind: "video",
         duration_sec: elapsed,
         created_at,
         result_url: Some(&result.url),
         extra,
     };
-    let lines = save_video(&client, &parsed, &result, record)?;
+    let lines = video_lines(&result, saved.as_deref(), &record)?;
     let clip = format!("{}s video", request.duration);
     println!(
         "{}",
         output::model_line(
             &request.model,
-            Some(&request.aspect_ratio),
+            aspect,
             Some(&request.resolution),
-            None,
+            size,
             Some(&clip),
             elapsed
         )
@@ -508,10 +537,20 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
             .hint("e.g. imagine video-edit --src clip.mp4 \"add a neon glow\"")
     })?;
     let settings = config::load(&overrides(&parsed));
-    let model = parsed
-        .value("--model")
-        .unwrap_or(&settings.video_model)
-        .to_string();
+    let models = load_models(&settings)?;
+    let model = match parsed.value("--model") {
+        Some(wanted) => pick_model(&models, wanted, "video")?,
+        None => models::video_input_model(&models).ok_or_else(|| {
+            Error::usage("No video model in models.ini takes a video as input.")
+                .hint("Add inputs=text,image,video to grok-imagine-video in models.ini.")
+        })?,
+    };
+    if !model.takes("video") {
+        return Err(
+            Error::usage(format!("{} does not take a video as input.", model.id))
+                .hint("Leave out --model, or pick one with video in its models.ini inputs."),
+        );
+    }
     let words = (!parsed.words.is_empty()).then(|| parsed.words.join(" "));
     let prompt = parsed
         .value("--prompt")
@@ -528,7 +567,7 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         video::extend_video(
             &client,
             &source,
-            &model,
+            &model.id,
             duration,
             Some(&prompt),
             &mut on_status(&mut status),
@@ -537,7 +576,7 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         video::edit_video(
             &client,
             &source,
-            &model,
+            &model.id,
             &prompt,
             &mut on_status(&mut status),
         )
@@ -549,24 +588,27 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     if extend {
         extra.push(("duration", json!(duration)));
     }
+    let saved = download_video(&client, &parsed, &result)?;
+    let size = saved.as_deref().and_then(video::mp4_size);
+    let aspect = size.and_then(|(w, h)| model.nearest_aspect(w, h));
     let record = Record {
         history_id: Some(&result.request_id),
         prompt: &prompt,
-        model_id: &model,
-        aspect_ratio: None,
+        model_id: &model.id,
+        aspect_ratio: aspect,
         resolution: None,
-        size: None,
+        size,
         kind: if extend { "video-extend" } else { "video-edit" },
         duration_sec: elapsed,
         created_at,
         result_url: Some(&result.url),
         extra,
     };
-    let lines = save_video(&client, &parsed, &result, record)?;
+    let lines = video_lines(&result, saved.as_deref(), &record)?;
     let clip = extend.then(|| format!("+{duration}s"));
     println!(
         "{}",
-        output::model_line(&model, None, None, None, clip.as_deref(), elapsed)
+        output::model_line(&model.id, aspect, None, size, clip.as_deref(), elapsed)
     );
     for line in lines {
         println!("{line}");
@@ -823,7 +865,35 @@ pub fn wants_json(args: &[String]) -> bool {
     args.iter().any(|a| a == "--json")
 }
 
+/// Global options may come before the command (`imagine --verbose gen …`);
+/// they are moved after it so each command's parser sees them.
+fn command_first(args: &[String]) -> Vec<String> {
+    let mut leading = Vec::new();
+    let mut index = 0;
+    while let Some(arg) = args.get(index) {
+        let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
+        if name == "--verbose" {
+            leading.push(arg.clone());
+            index += 1;
+        } else if GLOBAL_VALUES.contains(&name) {
+            let takes_next = !arg.contains('=') && index + 1 < args.len();
+            let end = index + 1 + usize::from(takes_next);
+            leading.extend_from_slice(&args[index..end]);
+            index = end;
+        } else {
+            break;
+        }
+    }
+    let mut ordered: Vec<String> = args[index..].to_vec();
+    if ordered.is_empty() {
+        return leading;
+    }
+    ordered.splice(1..1, leading);
+    ordered
+}
+
 pub fn run(args: &[String]) -> Result<i32> {
+    let args = command_first(args);
     let Some((command, rest)) = args.split_first() else {
         println!("{HELP}");
         return Ok(0);
@@ -904,6 +974,16 @@ mod tests {
                 .value("--timeout"),
             Some("9")
         );
+    }
+
+    #[test]
+    fn global_options_before_the_command_move_after_it() {
+        assert_eq!(
+            command_first(&args(&["--verbose", "--timeout", "9", "--proxy=p", "gen", "fox"])),
+            args(&["gen", "--verbose", "--timeout", "9", "--proxy=p", "fox"])
+        );
+        assert_eq!(command_first(&args(&["gen", "--verbose"])), args(&["gen", "--verbose"]));
+        assert_eq!(command_first(&args(&["--verbose"])), args(&["--verbose"]));
     }
 
     #[test]

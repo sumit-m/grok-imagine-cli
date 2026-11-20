@@ -41,6 +41,8 @@ pub struct Model {
     pub resolutions: Vec<String>,
     pub res_default: Option<String>,
     pub speed: Option<String>,
+    /// The API's `input_modalities` (text, image, video, audio); empty when unlisted.
+    pub inputs: Vec<String>,
 }
 
 pub fn parse(text: &str) -> Vec<Model> {
@@ -59,6 +61,7 @@ pub fn parse(text: &str) -> Vec<Model> {
                 aspect_default: get("aspect_default").or_else(|| aspects.first().cloned()),
                 res_default: get("res_default").or_else(|| resolutions.first().cloned()),
                 speed: get("speed"),
+                inputs: get("inputs").map(|v| ini::list(&v)).unwrap_or_default(),
                 id,
                 aspects,
                 resolutions,
@@ -73,6 +76,13 @@ pub fn find<'a>(models: &'a [Model], wanted: &str, media: &str) -> Option<&'a Mo
     of_media()
         .find(|m| m.id.eq_ignore_ascii_case(wanted))
         .or_else(|| of_media().find(|m| m.display.eq_ignore_ascii_case(wanted)))
+}
+
+/// The first video model that takes a video as input (for extend and edit).
+pub fn video_input_model(models: &[Model]) -> Option<&Model> {
+    models
+        .iter()
+        .find(|m| m.media == "video" && m.inputs.iter().any(|i| i == "video"))
 }
 
 impl Model {
@@ -90,6 +100,25 @@ impl Model {
             .iter()
             .find(|r| r.eq_ignore_ascii_case(wanted.trim()))
             .map(String::as_str)
+    }
+
+    /// Whether the model accepts `input`; a model without `inputs` is not checked.
+    pub fn takes(&self, input: &str) -> bool {
+        self.inputs.is_empty() || self.inputs.iter().any(|i| i == input)
+    }
+
+    /// The listed aspect closest to a `width`x`height` result.
+    pub fn nearest_aspect(&self, width: usize, height: usize) -> Option<&str> {
+        let ratio = |a: &str| {
+            let (w, h) = a.split_once(':')?;
+            Some(w.parse::<f64>().ok()? / h.parse::<f64>().ok()?)
+        };
+        let actual = width as f64 / height.max(1) as f64;
+        self.aspects
+            .iter()
+            .filter_map(|a| Some((a.as_str(), (ratio(a)? / actual).ln().abs())))
+            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .map(|(a, _)| a)
     }
 
     /// `mage models`: `arch  model_id  display  [resolutions]  speed`.
@@ -118,6 +147,7 @@ impl Model {
             "resolutions": self.resolutions,
             "res_default": self.res_default,
             "speed": self.speed,
+            "inputs": self.inputs,
         })
     }
 }
@@ -128,12 +158,13 @@ mod tests {
 
     const TEXT: &str = "[grok-imagine-image-2.0]\narchitecture=grok\ndisplay=Quality 2.0\nmedia=image\n\
         aspects=1:1,16:9,auto\naspect_default=1:1\nresolutions=1K,2K\nres_default=2K\nspeed=~13s\n\
-        [grok-imagine-video-1.5]\ndisplay=Video 1.5\nmedia=video\naspects=16:9\nresolutions=480p,720p\n";
+        [grok-imagine-video-1.5]\ndisplay=Video 1.5\nmedia=video\naspects=16:9,3:2,2:3\nresolutions=480p,720p\n\
+        inputs=text,image,audio\n[grok-imagine-video]\nmedia=video\ninputs=text,image,video\n";
 
     #[test]
     fn the_catalog_reads_mage_keys() {
         let models = parse(TEXT);
-        assert_eq!(models.len(), 2);
+        assert_eq!(models.len(), 3);
         let image = find(&models, "quality 2.0", "image").unwrap();
         assert_eq!(image.aspect("AUTO"), Some("auto"));
         assert_eq!(image.resolution("2k"), Some("2K"));
@@ -148,5 +179,10 @@ mod tests {
         assert_eq!(video.architecture, "grok");
         assert!(find(&models, "grok-imagine-video-1.5", "image").is_none());
         assert!(resolution_rank("1080p") > resolution_rank(R2V_MAX_RESOLUTION));
+        assert!(video.takes("audio") && !video.takes("video"));
+        assert!(image.takes("anything"));
+        assert_eq!(video.nearest_aspect(672, 448), Some("3:2"));
+        assert_eq!(video.nearest_aspect(1920, 1088), Some("16:9"));
+        assert_eq!(video_input_model(&models).unwrap().id, "grok-imagine-video");
     }
 }
