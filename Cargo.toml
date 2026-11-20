@@ -1,0 +1,24 @@
+[package]
+name = "grok-imagine-cli"
+version = "0.2.0"
+edition = "2021"
+description = "imagine.exe: Grok Imagine images and video on a Grok subscription, with mage.exe's commands"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "imagine"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+humantime = "2"
+imagesize = "0.13"
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2", features = ["json", "proxy-from-env"] }
+
+[profile.release]
+strip = true
+lto = true
