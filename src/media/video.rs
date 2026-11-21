@@ -15,6 +15,7 @@ use crate::media::files;
 use crate::models::{
     resolution_rank, MAX_REFERENCE_AUDIOS, MAX_REFERENCE_IMAGES, R2V_MAX_RESOLUTION,
     VIDEO_DURATION_MAX, VIDEO_DURATION_MIN, VIDEO_EXTEND_DURATION_MAX, VIDEO_EXTEND_DURATION_MIN,
+    VIDEO_EXTEND_SOURCE_MIN_SECONDS,
 };
 
 pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -245,6 +246,7 @@ pub fn extend_video(
         ))
         .hint("Choose an extension duration within the API's supported range."));
     }
+    check_extend_source(video)?;
     let mut payload = json!({"model": model, "video": {"url": files::video_to_url(video)?}, "duration": duration});
     if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
         payload["prompt"] = prompt.into();
@@ -269,6 +271,25 @@ pub fn edit_video(
     let payload =
         json!({"model": model, "prompt": prompt, "video": {"url": files::video_to_url(video)?}});
     submit_and_wait(client, "/videos/edits", &payload, on_status)
+}
+
+/// Refuses a local source too short to extend before it is uploaded; the
+/// API would refuse it only after.
+fn check_extend_source(video: &str) -> Result<()> {
+    let path = std::path::Path::new(video);
+    let seconds = path
+        .is_file()
+        .then(|| mp4_info(path))
+        .flatten()
+        .and_then(|info| info.seconds);
+    match seconds {
+        Some(seconds) if seconds < VIDEO_EXTEND_SOURCE_MIN_SECONDS => Err(Error::usage(format!(
+            "The video is {:.1}s long; extending needs at least {VIDEO_EXTEND_SOURCE_MIN_SECONDS:.0}s.",
+            seconds
+        ))
+        .hint("Extend a longer video, or use video-edit, which keeps its length.")),
+        _ => Ok(()),
+    }
 }
 
 /// What an MP4 says about itself: its first visual track's size (`tkhd`)
@@ -378,6 +399,27 @@ mod tests {
         file.extend(mp4_box(b"moov", &[audio, video].concat()));
         assert_eq!(mp4_dimensions(&file), Some((672, 448)));
         assert_eq!(mp4_dimensions(b"not an mp4"), None);
+    }
+
+    #[test]
+    fn a_short_local_video_is_refused_before_upload() {
+        let movie = |ms: u32| {
+            let mut header = vec![0; 20];
+            header[12..16].copy_from_slice(&1000u32.to_be_bytes());
+            header[16..20].copy_from_slice(&ms.to_be_bytes());
+            mp4_box(b"moov", &mp4_box(b"mvhd", &header))
+        };
+        let dir = std::env::temp_dir().join(format!("imagine-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let short = dir.join("short.mp4");
+        let long = dir.join("long.mp4");
+        std::fs::write(&short, movie(1000)).unwrap();
+        std::fs::write(&long, movie(2000)).unwrap();
+        let refused = check_extend_source(short.to_str().unwrap()).unwrap_err();
+        assert!(refused.to_string().contains("1.0s long"), "{refused}");
+        assert!(check_extend_source(long.to_str().unwrap()).is_ok());
+        assert!(check_extend_source("https://example.com/v.mp4").is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

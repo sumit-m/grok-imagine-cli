@@ -14,6 +14,8 @@ pub const VIDEO_DURATION_MIN: u32 = 1;
 pub const VIDEO_DURATION_MAX: u32 = 15;
 pub const VIDEO_EXTEND_DURATION_MIN: u32 = 2;
 pub const VIDEO_EXTEND_DURATION_MAX: u32 = 10;
+/// The API refuses to extend a shorter video ("Input video must be at least 2 seconds long").
+pub const VIDEO_EXTEND_SOURCE_MIN_SECONDS: f64 = 2.0;
 pub const MAX_REFERENCE_IMAGES: usize = 14;
 pub const MAX_REFERENCE_AUDIOS: usize = 3;
 /// Reference-to-video is capped at 720p on grok-imagine-video-1.5.
