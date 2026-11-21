@@ -1,6 +1,7 @@
 //! `presets.ini`: ready-made settings applied with `--preset <name>`.
 //! Precedence: flag ▸ preset ▸ default. The preset's prompt is appended to
-//! the command's with ", ", or used alone when the command gives none.
+//! the command's with ", ", or used alone when the command gives none. A
+//! preset with `media=image` or `media=video` works only with those commands.
 
 use crate::ini;
 
@@ -12,6 +13,8 @@ pub struct Preset {
     pub prompt: Option<String>,
     pub quality: Option<String>,
     pub duration: Option<String>,
+    /// `image` or `video`, lower-case; any command when unset.
+    pub media: Option<String>,
 }
 
 pub fn find(text: &str, name: &str) -> Option<Preset> {
@@ -25,6 +28,7 @@ pub fn find(text: &str, name: &str) -> Option<Preset> {
         prompt: get("prompt"),
         quality: get("quality"),
         duration: get("duration"),
+        media: get("media").map(|m| m.trim().to_ascii_lowercase()),
     })
 }
 
@@ -51,6 +55,17 @@ mod tests {
         .unwrap();
         assert_eq!(preset.model_id.as_deref(), Some("m"));
         assert_eq!(preset.resolution, None);
+        assert_eq!(preset.media, None);
+        let video = find(
+            "[slow-mo]
+media = Video
+duration=10
+",
+            "slow-mo",
+        )
+        .unwrap();
+        assert_eq!(video.media.as_deref(), Some("video"));
+        assert_eq!(video.duration.as_deref(), Some("10"));
         assert!(find("[a]\n", "b").is_none());
         assert_eq!(
             join_prompt(Some("a fox"), Some("flat")).unwrap(),

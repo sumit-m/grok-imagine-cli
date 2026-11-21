@@ -208,7 +208,7 @@ mod tests {
             aspect_ratio: Some("1:1"),
             resolution: None,
             size: Some((1024, 1024)),
-            kind: "edit",
+            kind: "generate",
             duration_sec: 12.34,
             created_at: UNIX_EPOCH + Duration::from_secs(1_795_000_000),
             result_url: Some("https://u"),

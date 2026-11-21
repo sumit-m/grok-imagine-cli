@@ -141,13 +141,25 @@ fn load_models(settings: &Settings) -> Result<Vec<Model>> {
     Ok(models)
 }
 
-fn load_preset(settings: &Settings, parsed: &Parsed) -> Result<Preset> {
+/// The `--preset` named, for a command making `media` (`image` or `video`).
+fn load_preset(settings: &Settings, parsed: &Parsed, media: &str) -> Result<Preset> {
     let Some(name) = parsed.value("--preset") else {
         return Ok(Preset::default());
     };
     let text = std::fs::read_to_string(settings.presets_path()).unwrap_or_default();
-    presets::find(&text, name)
-        .ok_or_else(|| Error::usage(format!("No preset named {name:?} in presets.ini.")))
+    let preset = presets::find(&text, name)
+        .ok_or_else(|| Error::usage(format!("No preset named {name:?} in presets.ini.")))?;
+    match preset.media.as_deref() {
+        Some(made) if made != media => {
+            let command = if made == "image" { "generate" } else { "video" };
+            Err(
+                Error::usage(format!("Preset {name:?} is for {made}s, not {media}s.")).hint(
+                    format!("Use it with `imagine {command}`, or change media in presets.ini."),
+                ),
+            )
+        }
+        _ => Ok(preset),
+    }
 }
 
 fn pick_model<'a>(models: &'a [Model], wanted: &str, media: &str) -> Result<&'a Model> {
@@ -176,8 +188,8 @@ struct Resolved<'a> {
     resolution: Option<String>,
 }
 
-/// Flag ▸ preset ▸ the model's `models.ini` default. An image edit leaves
-/// aspect and resolution unset unless asked, so the result follows the input.
+/// Flag ▸ preset ▸ the model's `models.ini` default. With `--image` sources,
+/// aspect and resolution stay unset unless asked, so the result follows the input.
 fn resolve<'a>(
     models: &'a [Model],
     parsed: &Parsed,
@@ -227,7 +239,7 @@ fn image_size(path: &Path) -> Option<(usize, usize)> {
     imagesize::size(path).ok().map(|s| (s.width, s.height))
 }
 
-/// `generate`: from text, or from `--image` sources (xAI's edit endpoint).
+/// `generate`: from text, or from `--image` sources (xAI's `/images/edits`).
 fn run_image(args: &[String]) -> Result<i32> {
     let parsed = parse(
         args,
@@ -245,20 +257,20 @@ fn run_image(args: &[String]) -> Result<i32> {
         &[],
     )?;
     let sources = parsed.all("--image");
-    let is_edit = !sources.is_empty();
+    let from_images = !sources.is_empty();
     let settings = config::load(&overrides(&parsed));
     let models = load_models(&settings)?;
-    let preset = load_preset(&settings, &parsed)?;
+    let preset = load_preset(&settings, &parsed, "image")?;
     let resolved = resolve(
         &models,
         &parsed,
         &preset,
         &settings.image_model,
         "image",
-        is_edit,
+        from_images,
     )?;
     if resolved.prompt.trim().is_empty() {
-        return Err(if is_edit {
+        return Err(if from_images {
             Error::usage("Empty prompt.")
                 .hint("Describe the change: imagine generate --image photo.png \"make it night\"")
         } else {
@@ -296,7 +308,7 @@ fn run_image(args: &[String]) -> Result<i32> {
     let client = GrokClient::new(&settings)?;
     let created_at = SystemTime::now();
     let started = Instant::now();
-    let items = if is_edit {
+    let items = if from_images {
         image::edit_image(&client, &request, &sources)?
     } else {
         image::generate_images(&client, &request)?
@@ -306,17 +318,11 @@ fn run_image(args: &[String]) -> Result<i32> {
     let mut lines = Vec::new();
     let mut first_size = None;
     if let Some(out) = parsed.value("--output").map(PathBuf::from) {
-        let stamp = files::timestamp(created_at);
-        let label = if is_edit {
-            format!("edit {}", request.prompt)
-        } else {
-            request.prompt.clone()
-        };
         let several = items.len() > 1;
         for (index, item) in items.iter().enumerate() {
             let ext = image::ext_for(item.mime_type.as_deref());
             let number = several.then_some(index + 1);
-            let name = files::output_name(&stamp, &label, ext, number);
+            let name = format!("{}.{ext}", files::random_uuid());
             let path =
                 image::save_item(&client, item, &files::target_path(&out, &name, ext, number))?;
             let size = image_size(&path);
@@ -325,7 +331,7 @@ fn run_image(args: &[String]) -> Result<i32> {
             if let Some(quality) = &request.quality {
                 extra.push(("quality", json!(quality)));
             }
-            if is_edit {
+            if from_images {
                 extra.push(("sources", json!(sources)));
             }
             let record = Record {
@@ -335,7 +341,7 @@ fn run_image(args: &[String]) -> Result<i32> {
                 aspect_ratio: request.aspect_ratio.as_deref(),
                 resolution: resolved.resolution.as_deref(),
                 size,
-                kind: if is_edit { "edit" } else { "generate" },
+                kind: "generate",
                 duration_sec: elapsed,
                 created_at,
                 result_url: item.url.as_deref(),
@@ -432,7 +438,7 @@ fn run_video(args: &[String]) -> Result<i32> {
     )?;
     let settings = config::load(&overrides(&parsed));
     let models = load_models(&settings)?;
-    let preset = load_preset(&settings, &parsed)?;
+    let preset = load_preset(&settings, &parsed, "video")?;
     let resolved = resolve(
         &models,
         &parsed,
@@ -502,7 +508,10 @@ fn run_video(args: &[String]) -> Result<i32> {
         extra.push(("voices", json!(request.reference_audios)));
     }
     let saved = download_video(&client, &parsed, &result)?;
-    let size = saved.as_deref().and_then(video::mp4_size);
+    let size = saved
+        .as_deref()
+        .and_then(video::mp4_info)
+        .and_then(|info| info.size);
     let aspect = request
         .aspect_ratio
         .as_deref()
@@ -541,9 +550,16 @@ fn run_video(args: &[String]) -> Result<i32> {
 
 fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     let values: &[&str] = if extend {
-        &["--src", "--prompt", "--model", "--duration", "--output"]
+        &[
+            "--src",
+            "--prompt",
+            "--model",
+            "--duration",
+            "--output",
+            "--preset",
+        ]
     } else {
-        &["--src", "--prompt", "--model", "--output"]
+        &["--src", "--prompt", "--model", "--output", "--preset"]
     };
     let parsed = parse(args, values, &[])?;
     let source = parsed.value("--src").map(str::to_string).ok_or_else(|| {
@@ -552,9 +568,18 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     })?;
     let settings = config::load(&overrides(&parsed));
     let models = load_models(&settings)?;
-    let model = match parsed.value("--model") {
-        Some(wanted) => pick_model(&models, wanted, "video")?,
-        None => models::video_input_model(&models).ok_or_else(|| {
+    let preset = load_preset(&settings, &parsed, "video")?;
+    // A preset's model counts only when it can take a video: most video
+    // presets name a model for making videos, not changing them.
+    let preset_model = preset
+        .model_id
+        .as_deref()
+        .and_then(|id| models::find(&models, id, "video"))
+        .filter(|model| model.takes("video"));
+    let model = match (parsed.value("--model"), preset_model) {
+        (Some(wanted), _) => pick_model(&models, wanted, "video")?,
+        (None, Some(model)) => model,
+        (None, None) => models::video_input_model(&models).ok_or_else(|| {
             Error::usage("No video model in models.ini takes a video as input.")
                 .hint("Add inputs=text,image,video to grok-imagine-video in models.ini.")
         })?,
@@ -566,17 +591,22 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         );
     }
     let words = (!parsed.words.is_empty()).then(|| parsed.words.join(" "));
-    let prompt = parsed
-        .value("--prompt")
-        .map(str::to_string)
-        .or(words)
+    let command_prompt = parsed.value("--prompt").map(str::to_string).or(words);
+    let prompt = presets::join_prompt(command_prompt.as_deref(), preset.prompt.as_deref())
         .unwrap_or_default();
     let client = GrokClient::new(&settings)?;
     let created_at = SystemTime::now();
     let started = Instant::now();
     let mut status = Status::new();
     status.update("Submitting video job...");
-    let duration = number::<u32>(&parsed, "--duration")?.unwrap_or(6);
+    let duration = match number::<u32>(&parsed, "--duration")? {
+        Some(d) => d,
+        None => preset
+            .duration
+            .as_deref()
+            .and_then(|d| d.trim().parse().ok())
+            .unwrap_or(6),
+    };
     let result = if extend {
         video::extend_video(
             &client,
@@ -600,10 +630,16 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     let elapsed = started.elapsed().as_secs_f64();
     let mut extra = vec![("sources", json!([source]))];
     if extend {
-        extra.push(("duration", json!(duration)));
+        extra.push(("extend_by", json!(duration)));
     }
     let saved = download_video(&client, &parsed, &result)?;
-    let size = saved.as_deref().and_then(video::mp4_size);
+    let info = saved.as_deref().and_then(video::mp4_info);
+    let size = info.as_ref().and_then(|info| info.size);
+    // `duration` is the whole video's length, as for a generated one; an
+    // extension's added seconds are `extend_by`.
+    if let Some(seconds) = info.as_ref().and_then(|info| info.seconds) {
+        extra.push(("duration", json!(seconds.round() as u32)));
+    }
     let aspect = size.and_then(|(w, h)| model.nearest_aspect(w, h));
     let record = Record {
         history_id: Some(&result.request_id),
@@ -914,8 +950,6 @@ pub fn run(args: &[String]) -> Result<i32> {
     };
     match command.as_str() {
         "generate" | "gen" => run_image(rest),
-        "edit" => Err(Error::usage("`edit` is now `generate --image`.")
-            .hint("imagine generate --image photo.png \"make it night\"")),
         "video" => run_video(rest),
         "video-extend" => run_video_change(rest, true),
         "video-edit" => run_video_change(rest, false),
@@ -1045,7 +1079,7 @@ mod tests {
             (plain.aspect.as_deref(), plain.resolution.as_deref()),
             (Some("1:1"), Some("2K"))
         );
-        let edit = resolve(
+        let from_images = resolve(
             &models,
             &parse(&[], &[], &[]).unwrap(),
             &Preset::default(),
@@ -1054,7 +1088,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!((edit.aspect, edit.resolution), (None, None));
+        assert_eq!((from_images.aspect, from_images.resolution), (None, None));
         let bad = parse(&args(&["--aspect", "7:3"]), &["--aspect"], &[]).unwrap();
         let error = resolve(
             &models,

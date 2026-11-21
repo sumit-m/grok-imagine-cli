@@ -271,47 +271,86 @@ pub fn edit_video(
     submit_and_wait(client, "/videos/edits", &payload, on_status)
 }
 
-/// The first visual track's size from an MP4's `tkhd` box.
-pub fn mp4_size(path: &std::path::Path) -> Option<(usize, usize)> {
-    mp4_dimensions(&std::fs::read(path).ok()?)
+/// What an MP4 says about itself: its first visual track's size (`tkhd`)
+/// and its length (`mvhd`).
+pub struct Mp4Info {
+    pub size: Option<(usize, usize)>,
+    pub seconds: Option<f64>,
+}
+
+pub fn mp4_info(path: &std::path::Path) -> Option<Mp4Info> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(Mp4Info {
+        size: mp4_dimensions(&bytes),
+        seconds: mp4_seconds(&bytes),
+    })
+}
+
+/// The `(type, body)` of each box in `bytes`, up to a malformed one.
+fn mp4_boxes(bytes: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut boxes = Vec::new();
+    let mut at = 0;
+    while at + 8 <= bytes.len() {
+        let Some(size32) = be_u64(bytes, at, 4) else {
+            break;
+        };
+        let (header, size) = match size32 {
+            1 => match be_u64(bytes, at + 8, 8) {
+                Some(size) => (16, size as usize),
+                None => break,
+            },
+            0 => (8, bytes.len() - at),
+            n => (8, n as usize),
+        };
+        let Some(end) = at
+            .checked_add(size)
+            .filter(|&e| e <= bytes.len() && size >= header)
+        else {
+            break;
+        };
+        boxes.push((&bytes[at + 4..at + 8], &bytes[at + header..end]));
+        at = end;
+    }
+    boxes
+}
+
+/// The big-endian number of `len` bytes at `at`.
+fn be_u64(bytes: &[u8], at: usize, len: usize) -> Option<u64> {
+    let field = bytes.get(at..at.checked_add(len)?)?;
+    Some(
+        field
+            .iter()
+            .fold(0, |value, &byte| (value << 8) | u64::from(byte)),
+    )
 }
 
 fn mp4_dimensions(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut at = 0;
-    while at + 8 <= bytes.len() {
-        let size32 = u32::from_be_bytes(bytes[at..at + 4].try_into().ok()?) as usize;
-        let kind = &bytes[at + 4..at + 8];
-        let (header, size) = match size32 {
-            1 => (
-                16,
-                u64::from_be_bytes(bytes.get(at + 8..at + 16)?.try_into().ok()?) as usize,
-            ),
-            0 => (8, bytes.len() - at),
-            n => (8, n),
-        };
-        let end = at
-            .checked_add(size)
-            .filter(|&e| e <= bytes.len() && size >= header)?;
-        let body = &bytes[at + header..end];
-        match kind {
-            b"moov" | b"trak" => {
-                if let Some(found) = mp4_dimensions(body) {
-                    return Some(found);
-                }
-            }
+    mp4_boxes(bytes)
+        .into_iter()
+        .find_map(|(kind, body)| match kind {
+            b"moov" | b"trak" => mp4_dimensions(body),
             b"tkhd" if body.len() >= 8 => {
-                let tail = &body[body.len() - 8..];
-                let width = u32::from_be_bytes(tail[..4].try_into().ok()?) >> 16;
-                let height = u32::from_be_bytes(tail[4..].try_into().ok()?) >> 16;
-                if width > 0 && height > 0 {
-                    return Some((width as usize, height as usize));
-                }
+                let tail = body.len() - 8;
+                let width = be_u64(body, tail, 4)? >> 16;
+                let height = be_u64(body, tail + 4, 4)? >> 16;
+                (width > 0 && height > 0).then_some((width as usize, height as usize))
             }
-            _ => {}
-        }
-        at = end;
-    }
-    None
+            _ => None,
+        })
+}
+
+fn mp4_seconds(bytes: &[u8]) -> Option<f64> {
+    let child = |bytes, kind: &[u8; 4]| {
+        mp4_boxes(bytes)
+            .into_iter()
+            .find_map(|(found, body)| (found == kind).then_some(body))
+    };
+    let header = child(child(bytes, b"moov")?, b"mvhd")?;
+    let (timescale, duration) = match header.first()? {
+        1 => (be_u64(header, 20, 4)?, be_u64(header, 24, 8)?),
+        _ => (be_u64(header, 12, 4)?, be_u64(header, 16, 4)?),
+    };
+    (timescale > 0).then(|| duration as f64 / timescale as f64)
 }
 
 #[cfg(test)]
@@ -339,6 +378,26 @@ mod tests {
         file.extend(mp4_box(b"moov", &[audio, video].concat()));
         assert_eq!(mp4_dimensions(&file), Some((672, 448)));
         assert_eq!(mp4_dimensions(b"not an mp4"), None);
+    }
+
+    #[test]
+    fn mp4_length_comes_from_the_movie_header() {
+        let mut v0 = vec![0; 20];
+        v0[12..16].copy_from_slice(&1000u32.to_be_bytes());
+        v0[16..20].copy_from_slice(&6040u32.to_be_bytes());
+        let mut file = mp4_box(b"ftyp", b"isom");
+        file.extend(mp4_box(b"moov", &mp4_box(b"mvhd", &v0)));
+        assert_eq!(mp4_seconds(&file), Some(6.04));
+
+        let mut v1 = vec![0; 32];
+        v1[0] = 1;
+        v1[20..24].copy_from_slice(&600u32.to_be_bytes());
+        v1[24..32].copy_from_slice(&1800u64.to_be_bytes());
+        assert_eq!(
+            mp4_seconds(&mp4_box(b"moov", &mp4_box(b"mvhd", &v1))),
+            Some(3.0)
+        );
+        assert_eq!(mp4_seconds(b"not an mp4"), None);
     }
 
     fn request() -> VideoRequest {

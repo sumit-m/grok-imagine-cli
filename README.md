@@ -51,8 +51,8 @@ imagine status 0f3c…
 | `--image <path\|url>` | generate, video | | generate: repeat, up to the model's `max_refs`; video: the first frame |
 | `--src <path\|url>` | video-extend, video-edit | | the video to change |
 | `--ref <image>` / `--voice <id>` | video | | up to 14 references (720p cap) / 3 preset voices `ara`, `eve`, `leo`, `rex`, `sal` (`<AUDIO_0>`…; models with `audio` in `inputs`) |
-| `--output <path>` | all media | none: nothing saved, the URL is printed | a folder → each file plus a `.json` sidecar; a file path keeps its name (`_<n>` when several) |
-| `--preset <name>` | generate, video | none | a section of `presets.ini` |
+| `--output <path>` | all media | none: nothing saved, the URL is printed | a folder → each file plus a `.json` sidecar, named by a random UUID (an image) or its request id (a video); a file path keeps its name (`_<n>` when several) |
+| `--preset <name>` | all media | none | a section of `presets.ini` |
 | `--verbose`, `--timeout <s>`, `--proxy <url>`, `--base-url <url>` | any, before or after the command | | log requests; HTTP timeout (300); proxy; API base (must be on x.ai) |
 
 Output:
@@ -75,8 +75,11 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
   most `--image` sources a request takes) and `inputs` on video models (the API's
   `input_modalities`: `text`, `image`, `video`, `audio`). The menus, and the values each model
   accepts.
-- **`presets.ini`**: `model_id`, `resolution`, `aspect_ratio`, `prompt`, plus `quality` and
-  `duration`. Precedence: flag ▸ preset ▸ default. The preset's prompt is appended to yours.
+- **`presets.ini`**: `media`, `model_id`, `resolution`, `aspect_ratio`, `prompt`, plus `quality`
+  and `duration`. Precedence: flag ▸ preset ▸ default. The preset's prompt is appended to yours.
+  `media=image` limits a preset to `generate`, `media=video` to the video commands.
+  `video-extend` and `video-edit` use its prompt, its `duration` (extend), and its model when
+  that model takes a video.
 - **`config.ini`**:
   - `[login]` holds the sign-in, written by `imagine login` and refreshed automatically under a
     lock (`config.ini.lock`).
@@ -87,14 +90,15 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
 ## `.json` sidecar
 
 Keys: `name`, `history_id` (video), `prompt`, `architecture` (`grok`), `model_id`,
-`aspect_ratio`, `resolution`, `width`, `height`, `type` (`generate`, `edit` for one made from
-`--image` sources, `video`,
-`video-extend`, `video-edit`), `duration_sec`, `status`, `created_at`, `result_url`, `expires_at`.
+`aspect_ratio`, `resolution`, `width`, `height`, `type` (`generate`, `video`, `video-extend`,
+`video-edit`), `duration_sec`, `status`, `created_at`, `result_url`, `expires_at`.
 A video's `width` and `height` are read from the saved MP4, and its `aspect_ratio` is the nearest
 listed one when the shape came from a source.
 Grok's result URLs are temporary with no stated lifetime, so `expires_at` is the generation time:
 the saved file is the result, and readers of the sidecar should not offer the link. Plus the
-request's `quality`, `sources`, `references`, `voices` and `duration` when used.
+request's `quality`, `sources`, `references`, `voices` and `duration` when used. A video's
+`duration` is its length in whole seconds (for an extended or edited one, read from the saved
+MP4), and an extension's added seconds are `extend_by`.
 
 ## Acknowledgements
 

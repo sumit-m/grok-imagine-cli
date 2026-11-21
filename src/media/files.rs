@@ -1,43 +1,29 @@
-//! Media file helpers, translated from grokcli's `media/files.py` (safe names,
-//! timestamped paths, saving, data URIs), plus imagine's `--output` rules.
+//! Media file helpers, translated from grokcli's `media/files.py` (saving,
+//! data URIs), plus imagine's `--output` rules and file names.
 
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
+use crate::auth::oauth::{hex, random_bytes};
 use crate::errors::{Error, Result};
 use crate::fsutil;
 
-/// Prompt text as a filesystem-safe slug.
-pub fn safe_filename(text: &str, max_len: usize) -> String {
-    let kept: String = text
-        .chars()
-        .take(max_len)
-        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
-        .collect();
-    let slug = kept.split_whitespace().collect::<Vec<_>>().join("_");
-    if slug.is_empty() {
-        "output".into()
-    } else {
-        slug
-    }
-}
-
-/// `<timestamp>_<label>[_<index>].<ext>`, as grokcli names its outputs.
-pub fn output_name(stamp: &str, label: &str, ext: &str, index: Option<usize>) -> String {
-    let suffix = index.map(|i| format!("_{i}")).unwrap_or_default();
+/// A random (version 4) UUID: a saved image's name, as a video's is its
+/// request id. The image API returns no id of its own.
+pub fn random_uuid() -> String {
+    let mut bytes = random_bytes::<16>();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let h = hex(&bytes);
     format!(
-        "{stamp}_{}{suffix}.{}",
-        safe_filename(label, 40),
-        ext.trim_start_matches('.')
+        "{}-{}-{}-{}-{}",
+        &h[..8],
+        &h[8..12],
+        &h[12..16],
+        &h[16..20],
+        &h[20..]
     )
-}
-
-/// `%Y%m%d_%H%M%S`. grokcli stamps local time; std has no time zones, so UTC.
-pub fn timestamp(now: std::time::SystemTime) -> String {
-    let text = humantime::format_rfc3339_seconds(now).to_string();
-    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-    format!("{}_{}", &digits[..8], &digits[8..14])
 }
 
 /// `--output`: a directory (existing, ending in a separator, or with
@@ -142,23 +128,16 @@ pub fn video_to_url(video: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
-    fn names_follow_grokcli() {
-        assert_eq!(
-            safe_filename("A red fox, in snow!", 40),
-            "A_red_fox_in_snow"
-        );
-        assert_eq!(safe_filename("!!!", 40), "output");
-        assert_eq!(
-            output_name("20261121_101500", "a fox", "jpg", Some(2)),
-            "20261121_101500_a_fox_2.jpg"
-        );
-        assert_eq!(
-            timestamp(UNIX_EPOCH + Duration::from_secs(1_795_000_000)),
-            "20261118_110640"
-        );
+    fn image_names_are_random_v4_uuids() {
+        let (a, b) = (random_uuid(), random_uuid());
+        assert_ne!(a, b);
+        let parts: Vec<usize> = a.split('-').map(str::len).collect();
+        assert_eq!(parts, [8, 4, 4, 4, 12]);
+        assert_eq!(&a[14..15], "4");
+        assert!("89ab".contains(&a[19..20]));
+        assert!(a.chars().all(|c| c == '-' || c.is_ascii_hexdigit()));
     }
 
     #[test]
