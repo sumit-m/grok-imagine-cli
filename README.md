@@ -16,9 +16,8 @@ Build: `cargo build --release`, then copy `target\release\imagine.exe` next to t
 
 | Command | Aliases | Purpose |
 |---|---|---|
-| `imagine generate <prompt> [opts]` | `gen` | Generate images; waits, optionally saves |
-| `imagine edit --src <path\|url> [--src …] <instructions>` | | Edit up to 5 source images; name them `<IMAGE_0>`… in the prompt |
-| `imagine video <prompt> [--src <frame>] [--ref <image> …] [--voice <id> …]` | | Text-, image- or reference-to-video |
+| `imagine generate <prompt> [--image <path\|url> …] [opts]` | `gen` | Generate images; waits, optionally saves. With `--image`, from those images (up to the model's `max_refs`); the first is the primary, and the prompt names them `<IMAGE_0>`, `<IMAGE_1>`… |
+| `imagine video <prompt> [--image <frame>] [--ref <image> …] [--voice <id> …]` | | Text-, image- or reference-to-video |
 | `imagine video-extend --src <video> [<prompt>]` | | Add 2–10s to a video at least 2s long; returns the whole, longer video |
 | `imagine video-edit --src <video> <instructions>` | | Edit a video (keeps its length and size, 720p cap) |
 | `imagine status <id> [id …] [--json]` | | Look up video jobs: `<id>  <status>`, with the URL once done |
@@ -33,7 +32,7 @@ Build: `cargo build --release`, then copy `target\release\imagine.exe` next to t
 ```powershell
 imagine generate "a red fox in snow" --output .\out
 imagine gen --model speed --aspect 9:16 --count 4 "a lighthouse in a storm" --output .\out
-imagine edit --src a.jpg --src b.png "the fox from <IMAGE_0> in the style of <IMAGE_1>" --output .\out
+imagine generate --image a.jpg --image b.png "the fox from <IMAGE_0> in the style of <IMAGE_1>" --output .\out
 imagine video "waves rolling onto a beach at sunset" --duration 6 --res 1080p --output .\out
 imagine status 0f3c…
 ```
@@ -42,17 +41,18 @@ imagine status 0f3c…
 
 | Flag | Commands | Default | Values |
 |---|---|---|---|
-| `--prompt "<text>"` | generate, edit, video | the loose words | any text |
+| `--prompt "<text>"` | generate, video | the loose words | any text |
 | `--model <m>` | all media | `grok-imagine-image-2.0` / `grok-imagine-video-1.5`; extend and edit use the first video model whose `inputs` include `video` (`grok-imagine-video`, as 1.5 rejects them) | an id or display name from `models.ini` |
-| `--aspect <a>` | generate, edit, video | the model's `aspect_default`; an edit follows its source, and so does a video with `--src` (which refuses `--aspect`, since the API ignores it) | the model's `aspects` |
-| `--res <r>` | generate, edit, video | the model's `res_default`; an edit follows its source | the model's `resolutions` |
-| `--count <n>` | generate, edit | 1 | 1–10 |
-| `--quality <q>` | generate, edit | the API's (`auto`) | `low`, `medium`, `auto` |
+| `--aspect <a>` | generate, video | the model's `aspect_default`; with `--image`, the primary image's shape (a video refuses `--aspect` then, since the API ignores it) | the model's `aspects` |
+| `--res <r>` | generate, video | the model's `res_default`; with `--image` on generate, the primary image's | the model's `resolutions` |
+| `--count <n>` | generate | 1 | 1–10 |
+| `--quality <q>` | generate | the API's (`auto`: low from text, medium from images) | `low`, `medium`, `auto` |
 | `--duration <s>` | video, video-extend | 8 (extend: 6) | 1–15 (extend: 2–10) |
-| `--src <path\|url>` | edit, video, video-extend, video-edit | | edit: up to 5; video: the first frame |
+| `--image <path\|url>` | generate, video | | generate: repeat, up to the model's `max_refs`; video: the first frame |
+| `--src <path\|url>` | video-extend, video-edit | | the video to change |
 | `--ref <image>` / `--voice <id>` | video | | up to 14 references (720p cap) / 3 preset voices `ara`, `eve`, `leo`, `rex`, `sal` (`<AUDIO_0>`…; models with `audio` in `inputs`) |
 | `--output <path>` | all media | none: nothing saved, the URL is printed | a folder → each file plus a `.json` sidecar; a file path keeps its name (`_<n>` when several) |
-| `--preset <name>` | generate, edit, video | none | a section of `presets.ini` |
+| `--preset <name>` | generate, video | none | a section of `presets.ini` |
 | `--verbose`, `--timeout <s>`, `--proxy <url>`, `--base-url <url>` | any, before or after the command | | log requests; HTTP timeout (300); proxy; API base (must be on x.ai) |
 
 Output:
@@ -71,9 +71,10 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
 ## Files (next to the exe)
 
 - **`models.ini`**: one section per model id (`architecture`, `display`, `media`, `aspects`,
-  `aspect_default`, `resolutions`, `res_default`, `speed`), plus `inputs` on video models (the
-  API's `input_modalities`: `text`, `image`, `video`, `audio`). The menus, and the values each
-  model accepts.
+  `aspect_default`, `resolutions`, `res_default`, `speed`), plus `max_refs` on image models (the
+  most `--image` sources a request takes) and `inputs` on video models (the API's
+  `input_modalities`: `text`, `image`, `video`, `audio`). The menus, and the values each model
+  accepts.
 - **`presets.ini`**: `model_id`, `resolution`, `aspect_ratio`, `prompt`, plus `quality` and
   `duration`. Precedence: flag ▸ preset ▸ default. The preset's prompt is appended to yours.
 - **`config.ini`**:
@@ -86,7 +87,8 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
 ## `.json` sidecar
 
 Keys: `name`, `history_id` (video), `prompt`, `architecture` (`grok`), `model_id`,
-`aspect_ratio`, `resolution`, `width`, `height`, `type` (`generate`, `edit`, `video`,
+`aspect_ratio`, `resolution`, `width`, `height`, `type` (`generate`, `edit` for one made from
+`--image` sources, `video`,
 `video-extend`, `video-edit`), `duration_sec`, `status`, `created_at`, `result_url`, `expires_at`.
 A video's `width` and `height` are read from the saved MP4, and its `aspect_ratio` is the nearest
 listed one when the shape came from a source.

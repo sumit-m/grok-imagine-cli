@@ -21,9 +21,9 @@ pub const HELP: &str =
     "imagine: Grok Imagine images and video from the terminal, on your Grok subscription
 
 Commands:
-  imagine generate <prompt> [opts]            (gen) generate images; waits, optionally saves
-  imagine edit --src <path|url> [--src ...] <instructions> [opts]
-  imagine video <prompt> [--src <frame>] [--ref <image> ...] [--voice <id> ...] [opts]
+  imagine generate <prompt> [--image <path|url> ...] [opts]
+                                              (gen) images; with --image, from those images
+  imagine video <prompt> [--image <frame>] [--ref <image> ...] [--voice <id> ...] [opts]
   imagine video-extend --src <video> [<prompt>] [--duration 2-10]
   imagine video-edit --src <video> <instructions>
   imagine status <id> [id ...] [--json]       look up video jobs by id
@@ -35,9 +35,10 @@ Commands:
   imagine whoami [--json]                     (account)
   imagine version                             (-v, --version)
 
-Options for generate/edit/video:
+Options for generate/video:
   --prompt <text>  --model <id|name>  --aspect <a>  --res <r>  --output <path>  --preset <name>
-  generate/edit: --count <1-10>  --quality <low|medium|auto>
+  generate: --image <path|url> (repeat; the first is the primary, name them <IMAGE_0>...)
+            --count <1-10>  --quality <low|medium|auto>
   video: --duration <1-15>
 Global: --verbose  --timeout <s>  --proxy <url>  --base-url <url>
 
@@ -226,7 +227,8 @@ fn image_size(path: &Path) -> Option<(usize, usize)> {
     imagesize::size(path).ok().map(|s| (s.width, s.height))
 }
 
-fn run_image(args: &[String], is_edit: bool) -> Result<i32> {
+/// `generate`: from text, or from `--image` sources (xAI's edit endpoint).
+fn run_image(args: &[String]) -> Result<i32> {
     let parsed = parse(
         args,
         &[
@@ -238,14 +240,12 @@ fn run_image(args: &[String], is_edit: bool) -> Result<i32> {
             "--preset",
             "--count",
             "--quality",
-            "--src",
+            "--image",
         ],
         &[],
     )?;
-    if !is_edit && parsed.value("--src").is_some() {
-        return Err(Error::usage("--src belongs to edit.")
-            .hint("Use: imagine edit --src <image> \"<instructions>\""));
-    }
+    let sources = parsed.all("--image");
+    let is_edit = !sources.is_empty();
     let settings = config::load(&overrides(&parsed));
     let models = load_models(&settings)?;
     let preset = load_preset(&settings, &parsed)?;
@@ -260,13 +260,27 @@ fn run_image(args: &[String], is_edit: bool) -> Result<i32> {
     if resolved.prompt.trim().is_empty() {
         return Err(if is_edit {
             Error::usage("Empty prompt.")
-                .hint("Describe the edit: imagine edit --src photo.png \"make it night\"")
+                .hint("Describe the change: imagine generate --image photo.png \"make it night\"")
         } else {
             Error::usage("Empty prompt.")
                 .hint("Provide a description: imagine generate \"a red fox\"")
         });
     }
-    let sources = parsed.all("--src");
+    if let Some(max) = resolved.model.max_refs {
+        if sources.len() > max as usize {
+            let images = if max == 1 {
+                "1 image".into()
+            } else {
+                format!("{max} images")
+            };
+            return Err(Error::usage(format!(
+                "{} takes up to {images}; got {}.",
+                resolved.model.display,
+                sources.len()
+            ))
+            .hint("Pass fewer --image sources (max_refs in models.ini)."));
+        }
+    }
     let request = image::ImageRequest {
         prompt: resolved.prompt.clone(),
         model: resolved.model.id.clone(),
@@ -410,7 +424,7 @@ fn run_video(args: &[String]) -> Result<i32> {
             "--output",
             "--preset",
             "--duration",
-            "--src",
+            "--image",
             "--ref",
             "--voice",
         ],
@@ -439,9 +453,9 @@ fn run_video(args: &[String]) -> Result<i32> {
             .and_then(|d| d.trim().parse().ok())
             .unwrap_or(8),
     };
-    let first_frame = parsed.value("--src").map(str::to_string);
+    let first_frame = parsed.value("--image").map(str::to_string);
     if first_frame.is_some() && parsed.value("--aspect").is_some() {
-        return Err(Error::usage("--aspect does not apply with --src.")
+        return Err(Error::usage("--aspect does not apply with --image.")
             .hint("The video takes the first frame's shape; crop the image to change it."));
     }
     if !parsed.all("--voice").is_empty() && !resolved.model.takes("audio") {
@@ -899,8 +913,9 @@ pub fn run(args: &[String]) -> Result<i32> {
         return Ok(0);
     };
     match command.as_str() {
-        "generate" | "gen" => run_image(rest, false),
-        "edit" => run_image(rest, true),
+        "generate" | "gen" => run_image(rest),
+        "edit" => Err(Error::usage("`edit` is now `generate --image`.")
+            .hint("imagine generate --image photo.png \"make it night\"")),
         "video" => run_video(rest),
         "video-extend" => run_video_change(rest, true),
         "video-edit" => run_video_change(rest, false),

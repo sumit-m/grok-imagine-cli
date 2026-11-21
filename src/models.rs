@@ -10,8 +10,6 @@ use crate::ini;
 pub const IMAGE_QUALITIES: [&str; 3] = ["low", "medium", "auto"];
 /// "Up to 10 images per request" (generation and edits).
 pub const IMAGE_COUNT_MAX: u32 = 10;
-/// The API refuses a sixth source on both image models (HTTP 400, probed 2026-11-21).
-pub const MAX_EDIT_SOURCES: usize = 5;
 pub const VIDEO_DURATION_MIN: u32 = 1;
 pub const VIDEO_DURATION_MAX: u32 = 15;
 pub const VIDEO_EXTEND_DURATION_MIN: u32 = 2;
@@ -44,6 +42,8 @@ pub struct Model {
     pub speed: Option<String>,
     /// The API's `input_modalities` (text, image, video, audio); empty when unlisted.
     pub inputs: Vec<String>,
+    /// Source images one request may take (`max_refs`); unchecked when unlisted.
+    pub max_refs: Option<u32>,
 }
 
 pub fn parse(text: &str) -> Vec<Model> {
@@ -63,6 +63,9 @@ pub fn parse(text: &str) -> Vec<Model> {
                 res_default: get("res_default").or_else(|| resolutions.first().cloned()),
                 speed: get("speed"),
                 inputs: get("inputs").map(|v| ini::list(&v)).unwrap_or_default(),
+                max_refs: get("max_refs")
+                    .and_then(|n| n.trim().parse().ok())
+                    .filter(|n| *n > 0),
                 id,
                 aspects,
                 resolutions,
@@ -149,6 +152,7 @@ impl Model {
             "res_default": self.res_default,
             "speed": self.speed,
             "inputs": self.inputs,
+            "max_refs": self.max_refs,
         })
     }
 }
@@ -158,7 +162,7 @@ mod tests {
     use super::*;
 
     const TEXT: &str = "[grok-imagine-image-2.0]\narchitecture=grok\ndisplay=Quality 2.0\nmedia=image\n\
-        aspects=1:1,16:9,auto\naspect_default=1:1\nresolutions=1K,2K\nres_default=2K\nspeed=~13s\n\
+        aspects=1:1,16:9,auto\naspect_default=1:1\nresolutions=1K,2K\nres_default=2K\nspeed=~13s\nmax_refs=5\n\
         [grok-imagine-video-1.5]\ndisplay=Video 1.5\nmedia=video\naspects=16:9,3:2,2:3\nresolutions=480p,720p\n\
         inputs=text,image,audio\n[grok-imagine-video]\nmedia=video\ninputs=text,image,video\n";
 
@@ -175,6 +179,8 @@ mod tests {
             "grok  grok-imagine-image-2.0  Quality 2.0  [1K,2K]  ~13s"
         );
         assert_eq!(image.to_json()["model_id"], "grok-imagine-image-2.0");
+        assert_eq!(image.max_refs, Some(5));
+        assert_eq!(image.to_json()["max_refs"], 5);
         let video = find(&models, "grok-imagine-video-1.5", "video").unwrap();
         assert_eq!(video.res_default.as_deref(), Some("480p"));
         assert_eq!(video.architecture, "grok");

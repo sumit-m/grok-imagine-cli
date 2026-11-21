@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::client::GrokClient;
 use crate::errors::{Error, Result};
 use crate::media::files;
-use crate::models::{IMAGE_COUNT_MAX, IMAGE_QUALITIES, MAX_EDIT_SOURCES};
+use crate::models::{IMAGE_COUNT_MAX, IMAGE_QUALITIES};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImageRequest {
@@ -118,16 +118,12 @@ pub fn generation_payload(request: &ImageRequest) -> Result<Value> {
 }
 
 /// Local sources become data URIs; http(s) URLs pass through. Aspect and
-/// resolution are sent only when given; omitted, the result follows the input.
+/// resolution are sent only when given; omitted, the result follows the
+/// input. Each model's limit (`max_refs`) is checked by the caller.
 pub fn edit_payload(request: &ImageRequest, sources: &[String]) -> Result<Value> {
     if sources.is_empty() {
-        return Err(Error::usage("edit needs at least one source image.")
-            .hint("Pass one with --src: imagine edit --src photo.png \"make it night\""));
-    }
-    if sources.len() > MAX_EDIT_SOURCES {
-        return Err(Error::usage(format!(
-            "edit accepts at most {MAX_EDIT_SOURCES} source images."
-        )));
+        return Err(Error::usage("No source image.")
+            .hint("Pass one with --image: imagine generate --image photo.png \"make it night\""));
     }
     check_count(request.n)?;
     let images: Vec<Value> = sources
@@ -224,7 +220,6 @@ mod tests {
         assert_eq!(payload["images"], json!([{"url": "https://x/a.png"}]));
         assert!(payload.get("aspect_ratio").is_none() && payload.get("resolution").is_none());
         assert!(edit_payload(&edit, &[]).is_err());
-        assert!(edit_payload(&edit, &vec!["a".to_string(); 6]).is_err());
     }
 
     #[test]
