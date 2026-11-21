@@ -1,5 +1,5 @@
 //! Media file helpers, translated from grokcli's `media/files.py` (safe names,
-//! timestamped paths, saving, data URIs), plus mage's `--output` rules.
+//! timestamped paths, saving, data URIs), plus imagine's `--output` rules.
 
 use std::path::{Path, PathBuf};
 
@@ -40,7 +40,7 @@ pub fn timestamp(now: std::time::SystemTime) -> String {
     format!("{}_{}", &digits[..8], &digits[8..14])
 }
 
-/// mage's `--output`: a directory (existing, ending in a separator, or with
+/// `--output`: a directory (existing, ending in a separator, or with
 /// no extension) gets `default_name`; a file path keeps its name, with the
 /// extension of what came back and `_<n>` when there are several.
 pub fn target_path(output: &Path, default_name: &str, ext: &str, index: Option<usize>) -> PathBuf {
@@ -162,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn output_targets_follow_mage() {
+    fn output_targets_follow_the_output_rules() {
         let dir = std::env::temp_dir();
         assert_eq!(target_path(&dir, "n.jpg", "jpg", None), dir.join("n.jpg"));
         assert_eq!(

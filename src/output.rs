@@ -1,4 +1,4 @@
-//! What imagine prints and writes, in mage.exe's shapes: the result lines
+//! What imagine prints and writes: the result lines
 //! (`model: …`, `history_id: …`, `url: …`), the `.json` sidecar beside each
 //! saved file, and grokcli's error rendering (`Error: …` and `→ hint`).
 
@@ -53,7 +53,7 @@ pub struct Record<'a> {
     pub extra: Vec<(&'a str, Value)>,
 }
 
-/// mage's sidecar keys, then the request fields grokcli adds.
+/// The sidecar's fixed keys, then the request fields used.
 pub fn sidecar(media: &Path, record: &Record) -> Value {
     let mut map = Map::new();
     let mut put = |key: &str, value: Value| {
@@ -90,7 +90,7 @@ pub fn sidecar(media: &Path, record: &Record) -> Value {
     );
     put("result_url", record.result_url.into());
     // Grok's result URLs are ephemeral with no stated lifetime, so the link is
-    // marked expired at creation; Buzz then hides its open-in-browser button.
+    // marked expired at creation and the saved file stands as the result.
     if record.result_url.is_some() {
         put(
             "expires_at",
@@ -170,7 +170,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
-    fn result_lines_follow_mage() {
+    fn result_lines_and_sidecar_keys() {
         assert_eq!(
             model_line(
                 "grok-imagine-image-2.0",
@@ -200,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn sidecars_use_mage_keys() {
+    fn sidecars_use_the_fixed_keys() {
         let record = Record {
             history_id: None,
             prompt: "a fox",

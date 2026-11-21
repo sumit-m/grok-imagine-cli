@@ -1,7 +1,7 @@
 //! Settings, translated from grokcli's `config.py`. Precedence for each
 //! setting: command-line flag > environment variable > `config.ini`
 //! `[settings]` > built-in default. Unlike grokcli (`~/.config/grokcli`),
-//! every file lives next to imagine.exe, as mage's do.
+//! every file lives next to imagine.exe.
 
 use std::path::{Path, PathBuf};
 

@@ -1,5 +1,4 @@
-//! Commands and flags in mage.exe's shape, dispatching to the grokcli
-//! translations. `--flag value` or `--flag=value`; loose words are the prompt.
+//! Commands and flags, dispatching to the grokcli translations. `--flag value` or `--flag=value`; loose words are the prompt.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -381,7 +380,7 @@ fn download_video(
     client.download(&result.url, &target).map(Some)
 }
 
-/// mage's lines after the model line, writing the sidecar beside a saved video.
+/// The result lines after the model line, writing the sidecar beside a saved video.
 fn video_lines(
     result: &video::VideoResult,
     saved: Option<&Path>,
@@ -446,10 +445,11 @@ fn run_video(args: &[String]) -> Result<i32> {
             .hint("The video takes the first frame's shape; crop the image to change it."));
     }
     if !parsed.all("--voice").is_empty() && !resolved.model.takes("audio") {
-        return Err(
-            Error::usage(format!("{} does not take preset voices.", resolved.model.id))
-                .hint("Use a model with audio in its models.ini inputs, e.g. grok-imagine-video-1.5."),
-        );
+        return Err(Error::usage(format!(
+            "{} does not take preset voices.",
+            resolved.model.id
+        ))
+        .hint("Use a model with audio in its models.ini inputs, e.g. grok-imagine-video-1.5."));
     }
     let request = video::VideoRequest {
         prompt: resolved.prompt.clone(),
@@ -616,7 +616,7 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     Ok(0)
 }
 
-/// mage's `status`: `<id>  <status>`, with the result URL once done, or
+/// `status`: `<id>  <status>`, with the result URL once done, or
 /// `<id>  not_found`.
 fn run_status(args: &[String]) -> Result<i32> {
     let parsed = parse(args, &[], &["--json"])?;
@@ -979,10 +979,20 @@ mod tests {
     #[test]
     fn global_options_before_the_command_move_after_it() {
         assert_eq!(
-            command_first(&args(&["--verbose", "--timeout", "9", "--proxy=p", "gen", "fox"])),
+            command_first(&args(&[
+                "--verbose",
+                "--timeout",
+                "9",
+                "--proxy=p",
+                "gen",
+                "fox"
+            ])),
             args(&["gen", "--verbose", "--timeout", "9", "--proxy=p", "fox"])
         );
-        assert_eq!(command_first(&args(&["gen", "--verbose"])), args(&["gen", "--verbose"]));
+        assert_eq!(
+            command_first(&args(&["gen", "--verbose"])),
+            args(&["gen", "--verbose"])
+        );
         assert_eq!(command_first(&args(&["--verbose"])), args(&["--verbose"]));
     }
 

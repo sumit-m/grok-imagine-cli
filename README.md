@@ -1,9 +1,8 @@
 # imagine.exe (grok-imagine-cli)
 
 Grok Imagine images and video from the terminal, on your Grok subscription (SuperGrok or
-X Premium+), with no API key. Your prompt goes to the model exactly as you typed it. The commands,
-flags, files and output follow `mage.exe`, so grok-imagine-agent drives it the way mage-agent
-drives mage.
+X Premium+), with no API key. Your prompt goes to the model exactly as you typed it, and the
+output is plain lines and `.json` sidecars that scripts can read.
 
 ## Setup
 
@@ -56,7 +55,7 @@ imagine status 0f3c…
 | `--preset <name>` | generate, edit, video | none | a section of `presets.ini` |
 | `--verbose`, `--timeout <s>`, `--proxy <url>`, `--base-url <url>` | any, before or after the command | | log requests; HTTP timeout (300); proxy; API base (must be on x.ai) |
 
-Output, as mage prints it:
+Output:
 
 ```
 model: grok-imagine-image-2.0, 1:1, 2K (2048x2048), 14s
@@ -71,7 +70,7 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
 
 ## Files (next to the exe)
 
-- **`models.ini`**: mage's format (`architecture`, `display`, `media`, `aspects`,
+- **`models.ini`**: one section per model id (`architecture`, `display`, `media`, `aspects`,
   `aspect_default`, `resolutions`, `res_default`, `speed`), plus `inputs` on video models (the
   API's `input_modalities`: `text`, `image`, `video`, `audio`). The menus, and the values each
   model accepts.
@@ -86,13 +85,13 @@ Videos add `history_id: <request id>` (use it with `imagine status`), and the si
 
 ## `.json` sidecar
 
-mage's keys: `name`, `history_id` (video), `prompt`, `architecture` (`grok`), `model_id`,
+Keys: `name`, `history_id` (video), `prompt`, `architecture` (`grok`), `model_id`,
 `aspect_ratio`, `resolution`, `width`, `height`, `type` (`generate`, `edit`, `video`,
 `video-extend`, `video-edit`), `duration_sec`, `status`, `created_at`, `result_url`, `expires_at`.
 A video's `width` and `height` are read from the saved MP4, and its `aspect_ratio` is the nearest
 listed one when the shape came from a source.
 Grok's result URLs are temporary with no stated lifetime, so `expires_at` is the generation time:
-the saved file is the result, and Buzz shows no open-in-browser link. Plus the
+the saved file is the result, and readers of the sidecar should not offer the link. Plus the
 request's `quality`, `sources`, `references`, `voices` and `duration` when used.
 
 ## Acknowledgements
@@ -101,4 +100,4 @@ imagine's sign-in, token handling, HTTP transport, error mapping, image, video, 
 modules are Rust translations of [grokcli](https://github.com/ele-yufo/grokcli) by Fo Yu (MIT).
 Its research into xAI's subscription sign-in made this possible: the `plan=generic` authorize
 parameter, echoing the PKCE challenge at the token step, and the billing proxy. See
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The command-line interface follows mage.exe.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

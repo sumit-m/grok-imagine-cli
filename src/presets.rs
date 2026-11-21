@@ -1,4 +1,4 @@
-//! mage's `presets.ini`: ready-made settings applied with `--preset <name>`.
+//! `presets.ini`: ready-made settings applied with `--preset <name>`.
 //! Precedence: flag ▸ preset ▸ default. The preset's prompt is appended to
 //! the command's with ", ", or used alone when the command gives none.
 

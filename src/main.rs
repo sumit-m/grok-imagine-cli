@@ -1,6 +1,6 @@
 //! imagine.exe: Grok Imagine images and video on a Grok subscription. The
-//! commands, flags and output follow mage.exe; the sign-in, endpoints and
-//! submission mechanics are translated from grokcli (MIT, © 2026 Fo Yu).
+//! sign-in, endpoints and submission mechanics are translated from grokcli
+//! (MIT, © 2026 Fo Yu).
 
 mod auth;
 mod cli;

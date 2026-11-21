@@ -1,4 +1,4 @@
-//! Models: grokcli's capability limits (`models.py`) plus mage's `models.ini`
+//! Models: grokcli's capability limits (`models.py`) plus the `models.ini`
 //! catalog, which holds the menus and each model's valid aspects and
 //! resolutions (edit the file to add a model; no rebuild).
 
@@ -10,6 +10,7 @@ use crate::ini;
 pub const IMAGE_QUALITIES: [&str; 3] = ["low", "medium", "auto"];
 /// "Up to 10 images per request" (generation and edits).
 pub const IMAGE_COUNT_MAX: u32 = 10;
+/// The API refuses a sixth source on both image models (HTTP 400, probed 2026-11-21).
 pub const MAX_EDIT_SOURCES: usize = 5;
 pub const VIDEO_DURATION_MIN: u32 = 1;
 pub const VIDEO_DURATION_MAX: u32 = 15;
@@ -121,7 +122,7 @@ impl Model {
             .map(|(a, _)| a)
     }
 
-    /// `mage models`: `arch  model_id  display  [resolutions]  speed`.
+    /// `imagine models`: `arch  model_id  display  [resolutions]  speed`.
     pub fn line(&self) -> String {
         format!(
             "{}  {}  {}  [{}]  {}",
@@ -135,7 +136,7 @@ impl Model {
         .to_string()
     }
 
-    /// `mage models --json` keys.
+    /// `imagine models --json` keys.
     pub fn to_json(&self) -> Value {
         json!({
             "model_id": self.id,
@@ -162,7 +163,7 @@ mod tests {
         inputs=text,image,audio\n[grok-imagine-video]\nmedia=video\ninputs=text,image,video\n";
 
     #[test]
-    fn the_catalog_reads_mage_keys() {
+    fn the_catalog_reads_its_keys() {
         let models = parse(TEXT);
         assert_eq!(models.len(), 3);
         let image = find(&models, "quality 2.0", "image").unwrap();

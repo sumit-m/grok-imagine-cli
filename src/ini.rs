@@ -1,4 +1,4 @@
-//! The INI dialect of mage's files (`models.ini`, `presets.ini`,
+//! The INI dialect of imagine's files (`models.ini`, `presets.ini`,
 //! `config.ini`): `[section]`, `key=value`, `;`/`#` comments.
 
 pub type Fields = Vec<(String, String)>;
