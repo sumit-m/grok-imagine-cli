@@ -50,7 +50,7 @@ imagine status 0f3c…
 | `--duration <s>` | video, video-extend | 8 (extend: 6) | 1–15 (extend: 2–10) |
 | `--image <path\|url>` | generate, video | | generate: repeat, up to the model's `max_refs`; video: the first frame |
 | `--src <path\|url>` | video-extend, video-edit | | the video to change |
-| `--ref <image>` / `--voice <id>` | video | | up to 14 references (720p cap) / 3 preset voices `ara`, `eve`, `leo`, `rex`, `sal` (`<AUDIO_0>`…; models with `audio` in `inputs`) |
+| `--ref <image>` / `--voice <id>` | video | | up to 14 references (720p cap) / up to 3 of the 26 preset voices, case-insensitive: `altair`, `ara`, `atlas`, `carina`, `castor`, `celeste`, `cosmo`, `eve`, `helios`, `helix`, `iris`, `kepler`, `leo`, `lumen`, `luna`, `lux`, `naksh`, `orion`, `perseus`, `rex`, `rigel`, `sal`, `sirius`, `ursa`, `zagan`, `zenith` (`<AUDIO_0>`…; models with `audio` in `inputs`) |
 | `--output <path>` | all media | none: nothing saved, the URL is printed | a folder → each file plus a `.json` sidecar, named by a random UUID (an image) or its request id (a video); a file path keeps its name (`_<n>` when several) |
 | `--preset <name>` | all media | none | a section of `presets.ini` |
 | `--verbose`, `--timeout <s>`, `--proxy <url>`, `--base-url <url>` | any, before or after the command | | log requests; HTTP timeout (300); proxy; API base (must be on x.ai) |
