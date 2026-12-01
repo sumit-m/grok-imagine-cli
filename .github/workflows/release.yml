@@ -1,5 +1,6 @@
-# Builds the Linux x86_64 release a Buzz server installs (buzz-agents
-# server/vps: it takes the latest release), in the repository's layout.
+# Builds this repository's Linux x86_64 release, then has
+# sumit-m/grok-imagine-agent rebuild with it: a Buzz server takes the CLI
+# from grok-imagine-agent's release.
 # Every push to the default branch builds one, and so does a server-<date>
 # tag (buzz-agents server/release.sh tags every repo).
 name: Release
@@ -40,3 +41,12 @@ jobs:
           # The newest 10 releases stay.
           gh release list --limit 100 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[10:][] | .tagName' |
             xargs -r -n1 gh release delete --yes --cleanup-tag
+      - name: Rebuild grok-imagine-agent with this CLI
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::no RELEASE_TOKEN secret, so sumit-m/grok-imagine-agent isn't rebuilt with this CLI"
+            exit 0
+          fi
+          gh api repos/sumit-m/grok-imagine-agent/dispatches -f event_type=cli-release
