@@ -26,6 +26,26 @@ fn video_rate(resolution: &str) -> Option<f64> {
         .map(|(_, rate)| *rate)
 }
 
+/// Estimated USD of `images` generated images.
+pub fn image_cost(images: usize) -> f64 {
+    images as f64 * IMAGE_USD_PER_OUTPUT
+}
+
+/// Estimated USD of `seconds` of video at `resolution` made from
+/// `input_images` images; none for a resolution without a rate.
+pub fn video_cost(seconds: f64, resolution: &str, input_images: usize) -> Option<f64> {
+    Some(seconds * video_rate(resolution)? + input_images as f64 * VIDEO_INPUT_IMAGE_USD)
+}
+
+/// The rate's resolution for a video whose shorter side is `pixels`.
+pub fn resolution_for(pixels: usize) -> &'static str {
+    match pixels {
+        p if p >= 1080 => "1080p",
+        p if p >= 720 => "720p",
+        _ => "480p",
+    }
+}
+
 fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
@@ -371,6 +391,17 @@ pub fn run_quota(client: &GrokClient, job: Option<JobEstimate>) -> Result<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jobs_cost_what_they_made_at_the_quota_rates() {
+        assert!((image_cost(4) - 0.2).abs() < 1e-9);
+        let clip = video_cost(6.0, "720p", 1).unwrap();
+        assert!((clip - 0.85).abs() < 1e-9, "{clip}");
+        assert!(video_cost(6.0, "4k", 0).is_none());
+        assert_eq!(resolution_for(720), "720p");
+        assert_eq!(resolution_for(1080), "1080p");
+        assert_eq!(resolution_for(480), "480p");
+    }
 
     #[test]
     fn the_credits_view_normalises_and_formats() {

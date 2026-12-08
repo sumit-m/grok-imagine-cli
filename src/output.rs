@@ -34,6 +34,12 @@ pub fn model_line(
     format!("model: {}", parts.join(", "))
 }
 
+/// The job's estimated cost at the rates `quota` uses; imagine-agent reads
+/// it for the server's dashboard.
+pub fn cost_line(usd: f64) -> String {
+    format!("cost: ${usd:.2} (estimate)")
+}
+
 pub fn saved_line(path: &Path) -> String {
     let shown = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     format!("saved: {}", shown.display())

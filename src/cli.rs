@@ -374,6 +374,7 @@ fn run_image(args: &[String]) -> Result<i32> {
             elapsed
         )
     );
+    println!("{}", output::cost_line(quota::image_cost(items.len())));
     for line in lines {
         println!("{line}");
     }
@@ -542,6 +543,10 @@ fn run_video(args: &[String]) -> Result<i32> {
             elapsed
         )
     );
+    let inputs = usize::from(request.image.is_some()) + request.reference_images.len();
+    if let Some(usd) = quota::video_cost(f64::from(request.duration), &request.resolution, inputs) {
+        println!("{}", output::cost_line(usd));
+    }
     for line in lines {
         println!("{line}");
     }
@@ -660,6 +665,19 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         "{}",
         output::model_line(&model.id, aspect, None, size, clip.as_deref(), elapsed)
     );
+    // An extension costs its added seconds, an edit the whole video's.
+    let seconds = if extend {
+        Some(f64::from(duration))
+    } else {
+        info.as_ref().and_then(|info| info.seconds)
+    };
+    let resolution = size.map(|(w, h)| quota::resolution_for(w.min(h)));
+    if let Some(usd) = seconds
+        .zip(resolution)
+        .and_then(|(seconds, resolution)| quota::video_cost(seconds, resolution, 0))
+    {
+        println!("{}", output::cost_line(usd));
+    }
     for line in lines {
         println!("{line}");
     }
