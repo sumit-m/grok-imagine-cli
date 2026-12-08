@@ -18,7 +18,7 @@ Build: `cargo build --release`, then copy `target\release\imagine.exe` next to t
 |---|---|---|
 | `imagine generate <prompt> [--image <path\|url> …] [opts]` | `gen` | Generate images; waits, optionally saves. With `--image`, from those images (up to the model's `max_refs`); the first is the primary, and the prompt names them `<IMAGE_0>`, `<IMAGE_1>`… |
 | `imagine video <prompt> [--image <frame>] [--ref <image> …] [--voice <id> …]` | | Text-, image- or reference-to-video |
-| `imagine video-extend --src <video> [<prompt>]` | | Add 2–10s to a video at least 2s long; returns the whole, longer video |
+| `imagine video-extend --src <video> [<prompt>]` | | Add 2–10s to a video at least 2s long; returns the whole, longer video. Without a prompt it asks for "Continue the video." (the API requires one) |
 | `imagine video-edit --src <video> <instructions>` | | Edit a video (keeps its length and size, 720p cap) |
 | `imagine status <id> [id …] [--json]` | | Look up video jobs: `<id>  <status>`, with the URL once done |
 | `imagine models [--json] [--live]` | | The models in `models.ini`; `--live` lists the API's models |
@@ -62,6 +62,12 @@ model: grok-imagine-image-2.0, 1:1, 2K (2048x2048), 14s
 url: https://…
 saved: C:\out\20261121_101500_a_red_fox_in_snow.jpg
 ```
+
+With `--json`, `generate`, `video`, `video-extend` and `video-edit` print one JSON object
+instead: `{"items": [...], "cost": <usd or null>}`. A saved file's item is `{"path", "sidecar"}`
+(the file and its `.json` sidecar, which holds everything else); without `--output`,
+`{"result_url"}` (and a video's `history_id`). Errors are `{"error": {"code", "message", "hint", …}}` on stderr, with
+the exit codes below.
 
 Videos add `history_id: <request id>` (use it with `imagine status`), and the size once saved
 (`model: grok-imagine-video-1.5, 3:2, 480p (672x448), 5s video, 20s`). Errors print

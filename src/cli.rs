@@ -11,7 +11,7 @@ use crate::client::GrokClient;
 use crate::config::{self, Overrides, Settings};
 use crate::doctor;
 use crate::errors::{Error, Result};
-use crate::media::{files, image, video};
+use crate::media::{faststart, files, image, video};
 use crate::models::{self, Model};
 use crate::output::{self, Record, Status};
 use crate::presets::{self, Preset};
@@ -43,7 +43,9 @@ Options for generate/video:
 Global: --verbose  --timeout <s>  --proxy <url>  --base-url <url>
 
 --output: a folder gets the files plus a .json sidecar each; a file path keeps its name.
-Without --output nothing is saved and the result URL is printed.";
+Without --output nothing is saved and the result URL is printed.
+--json (generate, video, video-extend, video-edit): one object on stdout instead,
+{\"items\": [{\"path\", \"sidecar\"}], \"cost\": <usd>}; errors as {\"error\": {...}} on stderr.";
 
 #[derive(Debug, Default)]
 pub struct Parsed {
@@ -254,7 +256,7 @@ fn run_image(args: &[String]) -> Result<i32> {
             "--quality",
             "--image",
         ],
-        &[],
+        &["--json"],
     )?;
     let sources = parsed.all("--image");
     let from_images = !sources.is_empty();
@@ -316,6 +318,7 @@ fn run_image(args: &[String]) -> Result<i32> {
     let elapsed = started.elapsed().as_secs_f64();
 
     let mut lines = Vec::new();
+    let mut results = Vec::new();
     let mut first_size = None;
     if let Some(out) = parsed.value("--output").map(PathBuf::from) {
         let several = items.len() > 1;
@@ -347,38 +350,73 @@ fn run_image(args: &[String]) -> Result<i32> {
                 result_url: item.url.as_deref(),
                 extra,
             };
-            let sidecar =
-                serde_json::to_string_pretty(&output::sidecar(&path, &record)).unwrap_or_default();
-            files::save_bytes(&files::sidecar_path(&path), sidecar.as_bytes())?;
+            results.push(save_sidecar(&path, &record)?);
             if let Some(url) = &item.url {
                 lines.push(format!("url: {url}"));
             }
             lines.push(output::saved_line(&path));
         }
     } else {
-        lines.extend(
-            items
-                .iter()
-                .filter_map(|item| item.url.as_ref())
-                .map(|url| format!("url: {url}")),
-        );
+        for url in items.iter().filter_map(|item| item.url.as_ref()) {
+            lines.push(format!("url: {url}"));
+            results.push(json!({ "result_url": url }));
+        }
     }
-    println!(
-        "{}",
-        output::model_line(
-            &request.model,
-            request.aspect_ratio.as_deref(),
-            resolved.resolution.as_deref(),
-            first_size,
-            None,
-            elapsed
-        )
+    let model_line = output::model_line(
+        &request.model,
+        request.aspect_ratio.as_deref(),
+        resolved.resolution.as_deref(),
+        first_size,
+        None,
+        elapsed,
     );
-    println!("{}", output::cost_line(quota::image_cost(items.len())));
-    for line in lines {
-        println!("{line}");
-    }
+    let report = Report {
+        model_line,
+        cost: Some(quota::image_cost(items.len())),
+        lines,
+        items: results,
+    };
+    report.print(parsed.flag("--json"));
     Ok(0)
+}
+
+/// What a media command made: the human lines, or with `--json` one object
+/// on stdout, `{"items": [...], "cost": <usd or null>}`. A saved file's item
+/// is its `path` and its `sidecar`'s path (the sidecar holds the rest); an
+/// unsaved one's is `result_url` (and `history_id`).
+struct Report {
+    model_line: String,
+    cost: Option<f64>,
+    lines: Vec<String>,
+    items: Vec<serde_json::Value>,
+}
+
+impl Report {
+    fn json(&self) -> serde_json::Value {
+        json!({ "items": self.items, "cost": self.cost })
+    }
+
+    fn print(self, as_json: bool) {
+        if as_json {
+            println!("{}", self.json());
+            return;
+        }
+        println!("{}", self.model_line);
+        if let Some(usd) = self.cost {
+            println!("{}", output::cost_line(usd));
+        }
+        for line in self.lines {
+            println!("{line}");
+        }
+    }
+}
+
+/// Writes `media`'s sidecar beside it; returns the `--json` item.
+fn save_sidecar(media: &Path, record: &Record) -> Result<serde_json::Value> {
+    let sidecar = files::sidecar_path(media);
+    let text = serde_json::to_string_pretty(&output::sidecar(media, record)).unwrap_or_default();
+    files::save_bytes(&sidecar, text.as_bytes())?;
+    Ok(json!({ "path": media, "sidecar": sidecar }))
 }
 
 fn on_status(status: &mut Status) -> impl FnMut(&str, u64, Option<i64>) + '_ {
@@ -388,7 +426,8 @@ fn on_status(status: &mut Status) -> impl FnMut(&str, u64, Option<i64>) + '_ {
     }
 }
 
-/// Downloads the video when `--output` is given; returns the saved path.
+/// Downloads the video when `--output` is given, fast-start; returns the
+/// saved path.
 fn download_video(
     client: &GrokClient,
     parsed: &Parsed,
@@ -398,26 +437,35 @@ fn download_video(
         return Ok(None);
     };
     let target = files::target_path(&out, &format!("{}.mp4", result.request_id), "mp4", None);
-    client.download(&result.url, &target).map(Some)
+    let saved = client.download(&result.url, &target)?;
+    if let Err(e) = faststart::apply(&saved) {
+        eprintln!(
+            "warning: {} stays as downloaded (not fast-start): {e}",
+            saved.display()
+        );
+    }
+    Ok(Some(saved))
 }
 
-/// The result lines after the model line, writing the sidecar beside a saved video.
+/// The result lines after the model line and the `--json` item, writing the
+/// sidecar beside a saved video.
 fn video_lines(
     result: &video::VideoResult,
     saved: Option<&Path>,
     record: &Record,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, serde_json::Value)> {
     let mut lines = vec![
         format!("history_id: {}", result.request_id),
         format!("url: {}", result.url),
     ];
-    if let Some(path) = saved {
-        let sidecar =
-            serde_json::to_string_pretty(&output::sidecar(path, record)).unwrap_or_default();
-        files::save_bytes(&files::sidecar_path(path), sidecar.as_bytes())?;
-        lines.push(output::saved_line(path));
-    }
-    Ok(lines)
+    let item = match saved {
+        Some(path) => {
+            lines.push(output::saved_line(path));
+            save_sidecar(path, record)?
+        }
+        None => json!({ "history_id": result.request_id, "result_url": result.url }),
+    };
+    Ok((lines, item))
 }
 
 fn run_video(args: &[String]) -> Result<i32> {
@@ -435,7 +483,7 @@ fn run_video(args: &[String]) -> Result<i32> {
             "--ref",
             "--voice",
         ],
-        &[],
+        &["--json"],
     )?;
     let settings = config::load(&overrides(&parsed));
     let models = load_models(&settings)?;
@@ -530,26 +578,23 @@ fn run_video(args: &[String]) -> Result<i32> {
         result_url: Some(&result.url),
         extra,
     };
-    let lines = video_lines(&result, saved.as_deref(), &record)?;
+    let (lines, item) = video_lines(&result, saved.as_deref(), &record)?;
     let clip = format!("{}s video", request.duration);
-    println!(
-        "{}",
-        output::model_line(
+    let inputs = usize::from(request.image.is_some()) + request.reference_images.len();
+    let report = Report {
+        model_line: output::model_line(
             &request.model,
             aspect,
             Some(&request.resolution),
             size,
             Some(&clip),
-            elapsed
-        )
-    );
-    let inputs = usize::from(request.image.is_some()) + request.reference_images.len();
-    if let Some(usd) = quota::video_cost(f64::from(request.duration), &request.resolution, inputs) {
-        println!("{}", output::cost_line(usd));
-    }
-    for line in lines {
-        println!("{line}");
-    }
+            elapsed,
+        ),
+        cost: quota::video_cost(f64::from(request.duration), &request.resolution, inputs),
+        lines,
+        items: vec![item],
+    };
+    report.print(parsed.flag("--json"));
     Ok(0)
 }
 
@@ -566,7 +611,7 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
     } else {
         &["--src", "--prompt", "--model", "--output", "--preset"]
     };
-    let parsed = parse(args, values, &[])?;
+    let parsed = parse(args, values, &["--json"])?;
     let source = parsed.value("--src").map(str::to_string).ok_or_else(|| {
         Error::usage("Pass the video to change with --src.")
             .hint("e.g. imagine video-edit --src clip.mp4 \"add a neon glow\"")
@@ -659,12 +704,8 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         result_url: Some(&result.url),
         extra,
     };
-    let lines = video_lines(&result, saved.as_deref(), &record)?;
+    let (lines, item) = video_lines(&result, saved.as_deref(), &record)?;
     let clip = extend.then(|| format!("+{duration}s"));
-    println!(
-        "{}",
-        output::model_line(&model.id, aspect, None, size, clip.as_deref(), elapsed)
-    );
     // An extension costs its added seconds, an edit the whole video's.
     let seconds = if extend {
         Some(f64::from(duration))
@@ -672,15 +713,15 @@ fn run_video_change(args: &[String], extend: bool) -> Result<i32> {
         info.as_ref().and_then(|info| info.seconds)
     };
     let resolution = size.map(|(w, h)| quota::resolution_for(w.min(h)));
-    if let Some(usd) = seconds
-        .zip(resolution)
-        .and_then(|(seconds, resolution)| quota::video_cost(seconds, resolution, 0))
-    {
-        println!("{}", output::cost_line(usd));
-    }
-    for line in lines {
-        println!("{line}");
-    }
+    let report = Report {
+        model_line: output::model_line(&model.id, aspect, None, size, clip.as_deref(), elapsed),
+        cost: seconds
+            .zip(resolution)
+            .and_then(|(seconds, resolution)| quota::video_cost(seconds, resolution, 0)),
+        lines,
+        items: vec![item],
+    };
+    report.print(parsed.flag("--json"));
     Ok(0)
 }
 
@@ -1002,6 +1043,43 @@ mod tests {
     const MODELS: &str =
         "[grok-imagine-image-2.0]\ndisplay=Quality 2.0\nmedia=image\naspects=1:1,16:9,auto\n\
         aspect_default=1:1\nresolutions=1K,2K\nres_default=2K\n";
+
+    #[test]
+    fn json_report_names_the_files_and_the_cost() {
+        let dir = std::env::temp_dir().join(format!("imagine-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("fox.jpg");
+        let record = Record {
+            history_id: None,
+            prompt: "a fox",
+            model_id: "grok-imagine-image-2.0",
+            aspect_ratio: Some("1:1"),
+            resolution: Some("2K"),
+            size: Some((2048, 2048)),
+            kind: "generate",
+            duration_sec: 14.0,
+            created_at: SystemTime::UNIX_EPOCH,
+            result_url: None,
+            extra: Vec::new(),
+        };
+        let item = save_sidecar(&media, &record).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("fox.json")).unwrap()).unwrap();
+        assert_eq!(written["model_id"], "grok-imagine-image-2.0");
+        let report = Report {
+            model_line: String::new(),
+            cost: Some(0.05),
+            lines: Vec::new(),
+            items: vec![item],
+        }
+        .json();
+        let fox = dir.join("fox.json");
+        assert_eq!(
+            report,
+            json!({"items": [{"path": media, "sidecar": fox}], "cost": 0.05})
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn words_flags_and_values_parse() {

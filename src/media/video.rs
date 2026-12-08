@@ -232,6 +232,9 @@ pub fn generate_video(
 }
 
 /// Extends a video via `POST /videos/extensions` (segments of 2-10s).
+/// What an extension asks for when its command gives no prompt.
+pub const EXTEND_PROMPT: &str = "Continue the video.";
+
 pub fn extend_video(
     client: &GrokClient,
     video: &str,
@@ -247,10 +250,11 @@ pub fn extend_video(
         .hint("Choose an extension duration within the API's supported range."));
     }
     check_extend_source(video)?;
-    let mut payload = json!({"model": model, "video": {"url": files::video_to_url(video)?}, "duration": duration});
-    if let Some(prompt) = prompt.filter(|p| !p.trim().is_empty()) {
-        payload["prompt"] = prompt.into();
-    }
+    // The API requires a prompt; without one, the video just carries on.
+    let prompt = prompt
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or(EXTEND_PROMPT);
+    let payload = json!({"model": model, "video": {"url": files::video_to_url(video)?}, "duration": duration, "prompt": prompt});
     submit_and_wait(client, "/videos/extensions", &payload, on_status)
 }
 
