@@ -59,8 +59,9 @@ Output:
 
 ```
 model: grok-imagine-image-2.0, 1:1, 2K (2048x2048), 14s
+cost: $0.05 (estimate)
 url: https://…
-saved: C:\out\20261121_101500_a_red_fox_in_snow.jpg
+saved: C:\out\0f3c9a1e-5b7d-4c2a-9e8f-1a2b3c4d5e6f.jpg
 ```
 
 With `--json`, `generate`, `video`, `video-extend` and `video-edit` print one JSON object
